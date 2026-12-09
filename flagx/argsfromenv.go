@@ -71,10 +71,10 @@ func ArgsFromEnvWithLog(flagSet *flag.FlagSet, logArgs bool) error {
 		envVarName := MakeShellVariableName(f.Name)
 		if val, ok := os.LookupEnv(envVarName); ok {
 			if _, specified := specifiedFlags[f.Name]; specified {
-				log.Printf("WARNING: Not overriding flag -%s=%q with evironment variable %s=%q\n", f.Name, f.Value, envVarName, val)
+				log.Printf("WARNING: Not overriding flag -%s with evironment variable %s\n", f.Name, envVarName)
 			} else {
 				if setErr := f.Value.Set(val); setErr != nil {
-					err = fmt.Errorf("Could not set argument %s to the value of environment variable %s=%q (err: %s)", f.Name, envVarName, val, setErr)
+					err = fmt.Errorf("could not set argument %s to the value of environment variable %s (err: %s)", f.Name, envVarName, setErr)
 				}
 			}
 		}
