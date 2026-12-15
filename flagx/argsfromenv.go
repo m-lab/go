@@ -4,6 +4,7 @@
 package flagx
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -60,27 +61,67 @@ func ArgsFromEnv(flagSet *flag.FlagSet) error {
 // disable logging of all flag values. This is helpful for command line
 // applications that wish to disable extra argument logging.
 func ArgsFromEnvWithLog(flagSet *flag.FlagSet, logArgs bool) error {
+	return ArgsFromEnvWithLookup(flagSet, logArgs, ArgsFromEnvLookupDefault)
+}
+
+// ArgsFromEnvLookupFunc is the lookup function used by [ArgsFromEnvWithLookup]
+// that performs the following operations: (1) it maps the flag name to the
+// corresponding environment variable name and (2) it looks up the variable.
+//
+// It returns false when the flag has no corresponding variable or when the
+// variable is not set: in both cases, the flag is left alone. When it returns
+// true, envName is used only in log and error messages.
+type ArgsFromEnvLookupFunc func(flagName string) (envName, envValue string, found bool)
+
+// ArgsFromEnvLookupDefault is the default [ArgsFromEnvLookupFunc]. It uses the
+// [MakeShellVariableName] to map the flag name to the environment variable name,
+// and it uses the [os.LookupEnv] to look it up. This implementation maps every flag
+// in the [*flag.FlagSet] to an environment variable.
+func ArgsFromEnvLookupDefault(flagName string) (string, string, bool) {
+	envName := MakeShellVariableName(flagName)
+	envValue, found := os.LookupEnv(envName)
+	return envName, envValue, found
+}
+
+// ArgsFromEnvWithLookup operates as ArgsFromEnvWithLog except that lookup
+// maps each flag to an environment variable and reads it (see
+// [ArgsFromEnvLookupFunc]).
+//
+// If lookup maps two flags to the same environment variable, the behavior
+// is unspecified and should not be relied upon.
+//
+// When logArgs is true, the final value of every flag is logged, including
+// values read from the environment. Pass false when a flag may hold a secret
+// (e.g., an API key).
+func ArgsFromEnvWithLookup(flagSet *flag.FlagSet, logArgs bool, lookup ArgsFromEnvLookupFunc) error {
 	// Allow environment variables to be used for unspecified commandline flags.
 	// Track what flags were explicitly set so that we won't override those flags.
 	specifiedFlags := AssignedFlags(flagSet)
 
-	// All flags that were not explicitly set but do have a corresponding evironment variable should be set to that env value.
-	// Visit every flag and don't override explicitly set commandline args.
-	var err error
+	// Set each flag that was not explicitly set and for which lookup finds
+	// an environment variable. Do not override explicitly set flags.
+	var errv []error
 	flagSet.VisitAll(func(f *flag.Flag) {
-		envVarName := MakeShellVariableName(f.Name)
-		if val, ok := os.LookupEnv(envVarName); ok {
+		if envVarName, val, ok := lookup(f.Name); ok {
+			// The rationale of warning here is to inform the operator that their setting
+			// of the environment variable has been overridden by flags, which probably isn't
+			// what the operator wants, especially if they are different.
+			//
+			// The warning and the error name the flag and the variable but do not
+			// include the value, which may be sensitive (e.g., an API key). The names
+			// are enough to understand what went wrong. That said, if the Set method of a
+			// custom flag.Value returns an error that includes the value, our error
+			// includes it too.
 			if _, specified := specifiedFlags[f.Name]; specified {
 				log.Printf("WARNING: Not overriding flag -%s with evironment variable %s\n", f.Name, envVarName)
-			} else {
-				if setErr := f.Value.Set(val); setErr != nil {
-					err = fmt.Errorf("could not set argument %s to the value of environment variable %s (err: %s)", f.Name, envVarName, setErr)
-				}
+			} else if setErr := f.Value.Set(val); setErr != nil {
+				err := fmt.Errorf("could not set argument %s to the value of environment variable %s (err: %w)", f.Name, envVarName, setErr)
+				errv = append(errv, err)
 			}
 		}
 		if logArgs {
 			log.Printf("Argument %s=%v\n", f.Name, f.Value)
 		}
 	})
-	return err
+	return errors.Join(errv...) // nil when errv is empty
 }
