@@ -94,6 +94,13 @@ func walk(ctx context.Context, bucket *Bucket, prefix, rootPrefix string, visit 
 			}
 		} else if !strings.HasSuffix(attr.Name, "/") {
 			// We found an object.
+			//
+			// TODO(bassosimone): the return value is discarded.
+			//
+			// See:
+			// 1. https://github.com/m-lab/autoloader/pull/46
+			// 2. https://github.com/m-lab/archive-repacker/pull/33
+			// 3. https://github.com/m-lab/gcs-exporter/pull/7
 			visit(&Object{
 				ObjectHandle: bucket.Object(attr.Name),
 				ObjectAttrs:  attr,
